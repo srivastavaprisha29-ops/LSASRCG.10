@@ -116,6 +116,7 @@ function logicPicture(net,inputs,name){
   }
   const depth=Math.max(0,...Object.keys(byLevel).map(Number)),w=225+depth*130;
   let links='',shapes='';
+  const jumps=new Set(),fanout={};
   for(const [n,[xx,yy]] of Object.entries(loc)){
     shapes+=label(24,yy,n)+circle(xx,yy,3,'dot');
   }
@@ -129,7 +130,14 @@ function logicPicture(net,inputs,name){
       for(const [src,dy,index] of [[g.a,unary?0:-8,0],[g.b,8,1]]){
         if(src===undefined)continue;
         const [sx,sy]=loc[src],bend=xx-13-(i*2+index*5)%25;
-        links+=wire([[sx,sy],[bend,sy],[bend,yy+dy],[pinX,yy+dy]],vals[src]===1);
+        if(level-levels[src]>1){
+          jumps.add(src);
+          links+=wire([[xx-25,yy+dy],[pinX,yy+dy]],vals[src]===1);
+          shapes+=label(xx-29,yy+dy,src,'end','sub');
+        }else{
+          links+=wire([[sx,sy],[bend,sy],[bend,yy+dy],[pinX,yy+dy]],vals[src]===1);
+          (fanout[src]??=[]).push([bend,sy,yy+dy]);
+        }
       }
       loc[g.id]=[end,yy];
       shapes+=symbol(g.kind,xx,yy)+label(xx+14,yy+23,g.kind,'middle','sub');
@@ -137,9 +145,26 @@ function logicPicture(net,inputs,name){
   }
   net.outputs.forEach(([name,id],i)=>{
     const [sx,sy]=loc[id], yy=38+i*43, bend=w-98-i*8;
-    links+=wire([[sx,sy],[bend,sy],[bend,yy],[w-79,yy]],vals[id]===1);
+    if(levels[id]<depth){
+      jumps.add(id);
+      links+=wire([[w-99,yy],[w-79,yy]],vals[id]===1);
+      shapes+=label(w-104,yy,id,'end','sub');
+    }else{
+      links+=wire([[sx,sy],[bend,sy],[bend,yy],[w-79,yy]],vals[id]===1);
+      (fanout[id]??=[]).push([bend,sy,yy]);
+    }
     shapes+=label(w-73,yy,name+(vals[id]===undefined?'':' = '+vals[id]));
   });
+  for(const [id,routes] of Object.entries(fanout)){
+    const max=Math.max(...routes.map(p=>p[0]));
+    for(const [xx,yy,dest] of routes)if(xx<max&&yy!==dest)shapes+=circle(xx,yy,2.4,'dot');
+  }
+  for(const id of jumps){
+    if(levels[id]===0)continue;
+    const [xx,yy]=loc[id];
+    links+=wire([[xx,yy],[xx+13,yy]],vals[id]===1);
+    shapes+=label(xx+16,yy,id,'start','sub');
+  }
   const height=Math.max(145,60+inputNames.length*43,55+net.outputs.length*43,...Object.values(byLevel).map(gs=>45+gs.length*55));
   return {image:svg(w,height,links+shapes,name),values:net.outputs.map(([,id])=>vals[id]),height};
 }
@@ -383,6 +408,7 @@ function update(){
      (sampled===null?'':'  ·  Last step '+format(sampled)+' → '+format(state));
  }
  let note=gateNets[c.id]??'';
+ if(c.type==='combo')note='Green wires carry 1. Matching net labels connect points across the drawing.';
  if(c.id==='latch')note+=' '+(mode.includes('NAND')?'Inputs are active low. 11 holds, 00 is forbidden.':'Inputs are active high. 00 holds, 11 is forbidden.');
  if(c.type==='counter'){
    note=mode.startsWith('Ripple')
