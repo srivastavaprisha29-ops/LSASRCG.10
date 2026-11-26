@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logic Circuit Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#101216;--panel:#171a20;--line:#303640;--ink:#f1f4f7;--muted:#a8b4c1;--accent:#baf578}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}header{padding:24px 5%;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:20px;align-items:center}header strong{letter-spacing:.06em}header span,small,.hint{color:var(--muted)}main{max-width:1440px;margin:auto;padding:26px 4%;display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px}nav h2{text-transform:uppercase;letter-spacing:.12em;font:700 11px system-ui;color:var(--muted);margin:20px 0 8px}nav h2:first-child{margin-top:0}button,select{font:inherit;color:inherit;background:#20252d;border:1px solid var(--line);border-radius:7px;padding:8px 11px}button{cursor:pointer}button:hover,button[aria-current=true],button[aria-pressed=true]{color:var(--accent);border-color:#69904b}nav button{width:100%;text-align:left;display:block;background:none;border-color:transparent;padding:6px 9px}h1{margin:0;font-size:clamp(28px,5vw,48px);letter-spacing:-.045em}h2{font-size:17px}article{min-width:0}.toolbar,.inputs{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:13px 0}.toolbar label{font-size:12px;color:var(--muted)}.formula{color:var(--accent);font:16px ui-monospace,monospace;overflow-wrap:anywhere}.canvas{border:1px solid var(--line);border-radius:12px;overflow:auto;background-color:#15191e;background-image:radial-gradient(#343d47 1px,transparent 1px);background-size:16px 16px;min-height:190px}.canvas svg{display:block;min-width:var(--min);width:100%;max-width:1100px;margin:auto}.wire{fill:none;stroke:#77899c;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}.high{stroke:var(--accent);stroke-width:2.4}.body{fill:#171c24;stroke:#e1e8f1;stroke-width:1.8}.dot{fill:#b5c3d1}.label{fill:#edf2f9;font:13px ui-monospace,monospace}.sub{fill:#aebccc;font:11px ui-monospace,monospace}.results{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.tablewrap{overflow:auto;max-height:340px;border:1px solid var(--line);border-radius:10px}table{width:100%;border-collapse:collapse;font:13px ui-monospace,monospace;text-align:center}th,td{padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}th{position:sticky;top:0;background:#222832}tr.active td{background:#293922;color:var(--accent)}tbody tr{cursor:pointer}tbody tr:hover td{background:#25303c}button:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media(max-width:760px){main{display:block;padding:16px}nav{display:flex;overflow:auto;gap:16px;margin-bottom:22px}nav section{flex:none}nav h2{margin-top:0}header{padding:15px}header span{display:none}}
+</style>
+<header><strong>LOGIC CIRCUIT LAB</strong><span>Digital logic · Gate diagrams & simulation</span></header>
+<main><nav id="nav" aria-label="Circuit catalog"></nav><article>
+<h1 id="title"></h1><p id="equation" class="formula"></p>
+<div class="toolbar"><label for="implementation">Implementation</label><select id="implementation"></select><button id="download">Download SVG</button></div>
+<div id="diagram" class="canvas"></div><div id="inputs" class="inputs"></div><p id="status" aria-live="polite"></p><p id="note" class="hint"></p>
+<section class="results"><div><h2 id="tabletitle"></h2><div class="tablewrap"><table id="table" aria-labelledby="tabletitle"></table></div></div></section>
+</article></main>
+<script>
+"use strict";
+const gate=(kind,...args)=>({kind,args});
+const [buf,not,and,or,xor,nand,nor,xnor]=['BUF','NOT','AND','OR','XOR','NAND','NOR','XNOR'].map(k=>(...a)=>gate(k,...a));
+const bit=(n,i)=>n>>i&1;
+const binary=(n,w)=>n.toString(2).padStart(w,'0');
+function evaluate(k,x,y){
+  return {BUF:x,NOT:1-x,AND:x&y,OR:x|y,XOR:x^y,NAND:1-(x&y),NOR:1-(x|y),XNOR:1-(x^y)}[k];
+}
+function network(outputs,family){
+  const nodes=[], cache=new Map();
+  function add(kind,a,b){
+    const key=[kind,a,b].join(',');
+    if(cache.has(key))return cache.get(key);
+    const id='g'+nodes.length;
+    nodes.push({id,kind,a,b});cache.set(key,id);return id;
+  }
+  function convert(e){
+    if(typeof e==='string')return e;
+    const [a,b]=e.args.map(convert),k=e.kind;
+    if(family==='Standard')return add(k,a,b);
+    const n=(x,y)=>add(family,x,y), inv=x=>n(x,x);
+    if(k==='BUF')return inv(inv(a));
+    if(k==='NOT')return inv(a);
+    if(k==='AND')return family==='NAND'?inv(n(a,b)):n(inv(a),inv(b));
+    if(k==='OR')return family==='NOR'?inv(n(a,b)):n(inv(a),inv(b));
+    if(k==='NAND')return family==='NAND'?n(a,b):inv(n(inv(a),inv(b)));
+    if(k==='NOR')return family==='NOR'?n(a,b):inv(n(inv(a),inv(b)));
+    const p=n(a,b), q=n(n(a,p),n(b,p));
+    return (family==='NAND')===(k==='XOR')?q:inv(q);
+  }
+  return {nodes,outputs:Object.entries(outputs).map(([label,e])=>[label,convert(e)])};
+}
+const a='A',b='B',ci='Cin',s='S',d='D',q='Q',x='X',r='R',j='J',k='K',t='T';
+const mux=(u,v,sel)=>or(and(not(sel),u),and(sel,v));
+const catalog=[];
+function combo(id,title,group,ins,outputs,eq){catalog.push({id,title,group,ins,outputs,eq,type:'combo',modes:['Standard','NAND only','NOR only']});}
+for(const [id,make,eq] of [
+  ['BUF',buf,'Y = A'],['NOT',not,'Y = A′'],['AND',and,'Y = AB'],['OR',or,'Y = A + B'],
+  ['NAND',nand,'Y = (AB)′'],['NOR',nor,'Y = (A + B)′'],['XOR',xor,'Y = A ⊕ B'],['XNOR',xnor,'Y = (A ⊕ B)′']
+]){
+  const ins=['BUF','NOT'].includes(id)?[a]:[a,b];
+  combo(id,id+' gate','Logic gates',ins,{Y:make(...ins)},eq);
+}
+combo('ha','Half adder','Combinational',[a,b],{Sum:xor(a,b),Carry:and(a,b)},'Sum = A ⊕ B   ·   Carry = AB');
+combo('fa','Full adder','Combinational',[a,b,ci],{Sum:xor(xor(a,b),ci),Cout:or(and(a,b),and(xor(a,b),ci))},'Sum = A ⊕ B ⊕ Cin   ·   Cout = AB + Cin(A ⊕ B)');
+combo('sub','Half subtractor','Combinational',[a,b],{Diff:xor(a,b),Borrow:and(not(a),b)},'Diff = A ⊕ B   ·   Borrow = A′B');
+combo('mux','2:1 multiplexer','Combinational',['I0','I1',s],{Y:mux('I0','I1',s)},'Y = S′I0 + SI1');
+combo('mux4','4:1 multiplexer','Combinational',['I0','I1','I2','I3','S1','S0'],{Y:mux(mux('I0','I1','S0'),mux('I2','I3','S0'),'S1')},'Y = I selected by S1S0');
+combo('dec','2:4 decoder','Combinational',[a,b],{Y0:and(not(a),not(b)),Y1:and(not(a),b),Y2:and(a,not(b)),Y3:and(a,b)},'Y0 = A′B′   ·   Y1 = A′B   ·   Y2 = AB′   ·   Y3 = AB');
+combo('cmp','1-bit comparator','Combinational',[a,b],{LT:and(not(a),b),EQ:xnor(a,b),GT:and(a,not(b))},'LT = A′B   ·   EQ = (A ⊕ B)′   ·   GT = AB′');
+catalog.push({id:'latch',title:'SR latch',group:'Latches & flip-flops',type:'latch',eq:'Q⁺ = S + R′Q   (active-high, SR ≠ 11)',modes:['Cross-coupled NOR','Cross-coupled NAND'],ins:[s,r]});
+catalog.push({id:'gated',title:'Gated SR latch',group:'Latches & flip-flops',type:'latch',eq:'Q⁺ = ES + (ER)′Q   (enabled SR ≠ 11)',modes:['Gated NAND latch','Gated NOR latch'],ins:[s,r,'E']});
+catalog.push({id:'dlatch',title:'D latch',group:'Latches & flip-flops',type:'latch',eq:'Q⁺ = ED + E′Q',modes:['Gated NAND latch','Gated NOR latch'],ins:[d,'E']});
+for(const [id,ins,eq,logic,modes] of [
+  ['SR',[s,r],'Q⁺ = S + R′Q   (SR ≠ 11)',or(s,and(not(r),q)),['Flip-flop symbol','Using D','Using D + NAND','Using D + NOR']],
+  ['JK',[j,k],'Q⁺ = JQ′ + K′Q',or(and(j,not(q)),and(not(k),q)),['Flip-flop symbol','Using D','Using D + NAND','Using D + NOR']],
+  ['D',[d],'Q⁺ = D',d,['Flip-flop symbol','Master–slave D latches','Using JK']],
+  ['T',[t],'Q⁺ = T′Q + TQ′ = T ⊕ Q',xor(t,q),['Flip-flop symbol','Using JK','Using D','Using D + NAND','Using D + NOR']]
+])catalog.push({id,title:id+' flip-flop',group:'Latches & flip-flops',type:'ff',ins,eq,logic,modes});
+for(const [id,title,w,mod,seq] of [
+ ['up','3-bit binary up',3,8,'up'],['down','3-bit binary down',3,8,'down'],
+ ['mod6','MOD-6 up',3,6,'up'],['decade','Decade / MOD-10',4,10,'up'],
+ ['shift','4-bit shift register',4,16,'shift'],['ring','4-bit ring counter',4,4,'ring'],['johnson','4-bit Johnson counter',4,8,'johnson']
+]){
+ const reg=['shift','ring','johnson'].includes(seq);
+ const modes=reg?['D flip-flops']:['Synchronous T','Synchronous JK','Synchronous D','Synchronous D + NAND','Synchronous D + NOR','Ripple JK','Ripple T','Ripple D'];
+ catalog.push({id,title,group:reg?'Registers':'Counters',type:'counter',w,mod,seq,modes,ins:seq==='shift'?[x]:[],eq:seq==='shift'?'D0 = X   ·   Di = Q(i−1)':seq==='ring'?'D0 = Q3   ·   Di = Q(i−1)':seq==='johnson'?'D0 = Q3′   ·   Di = Q(i−1)':seq==='down'?'Toggle bit i when all lower bits are 0.':'Toggle bit i when all lower bits are 1.'});
+}
+catalog.push({id:'fsm',title:'Overlapping 101 detector',group:'State machines',type:'fsm',ins:[x],modes:['Standard','NAND only','NOR only'],eq:'D1 = Q1′Q0X′   ·   D0 = X(Q1′ + Q0′)   ·   Z = Q1Q0′X'});
+
+function netValues(net,signals){
+ const values={...signals};
+ for(const g of net.nodes)values[g.id]=evaluate(g.kind,values[g.a],values[g.b]);
+ return net.outputs.map(([,id])=>values[id]);
+}
+
+const wire=(points,on=false)=>'<polyline class="wire'+(on?' high':'')+'" points="'+points.map(p=>p.join(',')).join(' ')+'"/>';
+const path=(d)=>'<path class="body" d="'+d+'"/>';
+const circle=(x,y,r,cls='body')=>'<circle class="'+cls+'" cx="'+x+'" cy="'+y+'" r="'+r+'"/>';
+const label=(x,y,s,anchor='start',cls='label')=>'<text class="'+cls+'" x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" dominant-baseline="middle">'+s+'</text>';
+function symbol(kind,x,y){
+  let g='';
+  if(['BUF','NOT'].includes(kind))g=path('M0 -15 L31 0 L0 15 Z');
+  else if(['AND','NAND'].includes(kind))g=path('M0 -15 H16 A15 15 0 0 1 16 15 H0 Z');
+  else{
+    g=path('M0 -15 Q21 -17 32 0 Q21 17 0 15 Q12 0 0 -15 Z');
+    if(['XOR','XNOR'].includes(kind))g+='<path class="wire" d="M-6 -15 Q6 0 -6 15"/>';
+  }
+  if(['NOT','NAND','NOR','XNOR'].includes(kind))g+=circle(36,0,4);
+  return '<g transform="translate('+x+' '+y+')">'+g+'</g>';
+}
+function svg(w,h,g,name){return '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+name+'" viewBox="0 0 '+w+' '+h+'" style="--min:'+Math.min(w,640)+'px">'+g+'</svg>';}
+function logicPicture(net,inputs,name){
+  const loc={},vals={...inputs},levels={},byLevel={};
+  const inputNames=[...new Set([...Object.keys(inputs),...net.nodes.flatMap(n=>[n.a,n.b]),...net.outputs.map(o=>o[1])].filter(n=>n!==undefined&&!net.nodes.some(g=>g.id===n)))];
+  inputNames.forEach((n,i)=>{loc[n]=[78,36+i*43];levels[n]=0;});
+  for(const g of net.nodes){
+    const level=1+Math.max(levels[g.a],levels[g.b]??0);
+    (byLevel[level]??=[]).push(g);
+    levels[g.id]=level;vals[g.id]=evaluate(g.kind,vals[g.a],vals[g.b]);
+  }
+  const depth=Math.max(0,...Object.keys(byLevel).map(Number)),w=225+depth*130;
+  let links='',shapes='';
+  for(const [n,[xx,yy]] of Object.entries(loc)){
+    shapes+=label(24,yy,n)+circle(xx,yy,3,'dot');
+  }
+  for(const [level,gs] of Object.entries(byLevel)){
+    gs.forEach((g,i)=>{
+      const xx=Number(level)*130,yy=38+i*55,unary=g.b===undefined;
+      const curved=['OR','NOR','XOR','XNOR'].includes(g.kind);
+      const inv=['NOT','NAND','NOR','XNOR'].includes(g.kind);
+      const end=xx+(inv?40:g.kind==='NOR'||g.kind==='OR'||g.kind==='XNOR'||g.kind==='XOR'?32:31);
+      const pinX=xx+(curved?4:0);
+      for(const [src,dy,index] of [[g.a,unary?0:-8,0],[g.b,8,1]]){
+        if(src===undefined)continue;
+        const [sx,sy]=loc[src],bend=xx-13-(i*2+index*5)%25;
+        links+=wire([[sx,sy],[bend,sy],[bend,yy+dy],[pinX,yy+dy]],vals[src]===1);
+      }
+      loc[g.id]=[end,yy];
+      shapes+=symbol(g.kind,xx,yy)+label(xx+14,yy+23,g.kind,'middle','sub');
+    });
+  }
+  net.outputs.forEach(([name,id],i)=>{
+    const [sx,sy]=loc[id], yy=38+i*43, bend=w-98-i*8;
+    links+=wire([[sx,sy],[bend,sy],[bend,yy],[w-79,yy]],vals[id]===1);
+    shapes+=label(w-73,yy,name+(vals[id]===undefined?'':' = '+vals[id]));
+  });
+  const height=Math.max(145,60+inputNames.length*43,55+net.outputs.length*43,...Object.values(byLevel).map(gs=>45+gs.length*55));
+  return {image:svg(w,height,links+shapes,name),values:net.outputs.map(([,id])=>vals[id]),height};
+}
+function ff(xx,yy,kind,negative=false,clear=false){
+  let g='<rect class="body" x="'+xx+'" y="'+yy+'" width="82" height="102" rx="2"/>';
+  [...kind].forEach((pin,i)=>g+=label(xx+9,yy+24+i*23,pin));
+  g+=label(xx+71,yy+24,'Q','end')+label(xx+71,yy+53,'Q′','end');
+  g+=path('M'+xx+' '+(yy+76)+' l11 7 l-11 7 Z');
+  if(negative)g+=circle(xx-4,yy+83,4);
+  if(clear)g+=label(xx+42,yy+92,'CLR̅','middle','sub')+circle(xx+42,yy+106,4);
+  return g;
+}
+function srDrawing(kind,top,bottom,active){
+  const pos=kind==='NOR'?['R','S']:['S̅','R̅'],o=kind==='NOR'?32:40,pin=kind==='NOR'?4:0;
+  const qBar=active===null?Number(kind==='NAND'):1-active;
+  const qOut=active===null?Number(kind==='NAND'):active;
+  let g=wire([[67,56],[220+pin,56]],top===1)+wire([[67,146],[220+pin,146]],bottom===1);
+  g+=wire([[220+o,64],[377,64]],qOut===1)+wire([[220+o,154],[377,154]],qBar===1);
+  g+=wire([[293,64],[293,88],[181,130],[181,162],[220+pin,162]],qOut===1);
+  g+=wire([[312,154],[312,130],[163,88],[163,72],[220+pin,72]],qBar===1);
+  g+=circle(293,64,3,'dot')+circle(312,154,3,'dot');
+  g+=symbol(kind,220,64)+symbol(kind,220,154);
+  g+=label(34,56,pos[0])+label(34,146,pos[1])+label(381,64,'Q='+qOut)+label(381,154,'Q̅='+qBar);
+  return svg(430,205,g,'Conventional cross-coupled '+kind+' latch');
+}
+function ffDrawing(kind,inputs,state){
+  let g=ff(178,30,kind);
+  [...kind].forEach((p,i)=>{const yy=54+i*23;g+=wire([[71,yy],[178,yy]],inputs[p]===1)+label(46,yy,p);});
+  g+=wire([[71,113],[178,113]])+label(37,113,'CLK');
+  g+=wire([[260,54],[345,54]],state===1)+wire([[260,83],[345,83]],state===0);
+  g+=label(356,54,'Q = '+state)+label(356,83,'Q′ = '+(1-state));
+  return svg(430,160,g,kind+' flip-flop');
+}
+function masterSlave(){
+  let g='', xs=[130,340];
+  for(const [i,xx] of xs.entries()){
+    g+='<rect class="body" x="'+xx+'" y="47" width="108" height="84"/>';
+    g+=label(xx+54,86,i?'Slave':'Master','middle')+label(xx+9,61,'D')+label(xx+98,61,'Q','end')+label(xx+9,113,'E');
+  }
+  g+=wire([[59,61],[130,61]])+label(41,61,'D')+wire([[238,61],[340,61]])+wire([[448,61],[503,61]])+label(514,61,'Q');
+  g+=wire([[68,113],[130,113]])+label(31,113,'CLK′')+wire([[276,113],[340,113]])+label(241,113,'CLK');
+  return svg(560,170,g,'Master–slave D latch implementation');
+}
+function registerPicture(c,mode,state){
+ const n=c.w,ripple=mode.startsWith('Ripple'),gateMode=mode.includes(' + ');
+ const family=gateMode?mode.split(' + ')[1]:'Standard';
+ const kind=c.group==='Registers'?'D':mode.split(' ')[1], register=c.group==='Registers';
+ const trunc=!register&&c.mod!==2**n, clear=trunc&&ripple, y=52;
+ const start=140,step=165,w=start+n*step+22, qname=i=>'Q'+i;
+ const vals=Object.fromEntries(Array.from({length:n},(_,i)=>[qname(i),bit(state,i)]));
+ const logic={};
+ let terminal;
+ if(trunc){
+   const bits=Array.from({length:n},(_,i)=>i);
+   terminal=bits.filter(i=>!clear||bit(c.mod,i)).map(i=>bit(clear?c.mod:c.mod-1,i)?qname(i):not(qname(i))).reduce((u,v)=>and(u,v));
+   if(clear)logic['CLR̅']=nand(...(terminal.kind==='AND'?terminal.args:[terminal,terminal]));
+ }
+ let g='';
+ const getX=i=>start+i*step;
+ for(let i=0;i<n;i++){
+   const xx=getX(i),qi=qname(i),yy=y+24,clock=y+83;
+   g+=ff(xx,y,kind,ripple,clear)+label(xx+41,y-16,'FF'+i,'middle','sub');
+   g+=wire([[xx+82,yy],[xx+105,yy]],bit(state,i)===1)+label(xx+88,yy-11,qi);
+   if(register){
+     if(i)g+=wire([[getX(i-1)+105,yy],[xx,yy]],bit(state,i-1)===1);
+     else{
+       const source=c.seq==='ring'?'Q'+(n-1):c.seq==='johnson'?'Q'+(n-1)+'′':'X';
+       g+=wire([[xx-49,yy],[xx,yy]])+label(xx-56,yy,source,'end');
+     }
+     if(i===n-1&&c.seq==='johnson')g+=wire([[xx+82,y+53],[xx+105,y+53]])+label(xx+110,y+53,qi+'′');
+   }else{
+     let input='1';
+     if(ripple&&kind==='D'){
+       input=qi+'′';
+       g+=wire([[xx+82,y+53],[xx+105,y+53]])+label(xx+109,y+53,input);
+     }
+     if(!ripple){
+       const lower=Array.from({length:i},(_,b)=>c.seq==='down'?not(qname(b)):qname(b));
+       const toggle=i===0?'1':lower.reduce((u,v)=>and(u,v));
+       const next=terminal?and(not(terminal),xor(qi,toggle)):xor(qi,toggle);
+       if(kind==='D'){
+         input='D'+i;logic[input]=next;
+       }else if(i||trunc){
+         input='T'+i;logic[input]=terminal?xor(qi,next):toggle;
+       }
+       vals['1']=1;vals['0']=0;
+     }
+     g+=wire([[xx-26,yy],[xx,yy]])+label(xx-31,yy,input,'end','sub');
+     if(kind==='JK')g+=wire([[xx-31,yy+23],[xx,yy+23]])+label(xx-36,yy+23,input,'end','sub');
+   }
+   if(ripple){
+     if(i){
+       const px=getX(i-1), py=c.seq==='down'?y+53:yy;
+       if(c.seq==='down')g+=wire([[px+82,py],[px+107,py]],bit(state,i-1)===0)+label(px+88,py-10,qname(i-1)+'′');
+       g+=wire([[px+105,py],[px+105,clock],[xx-8,clock]],bit(state,i-1)===(c.seq==='down'?0:1))+circle(px+105,py,3,'dot');
+     }else g+=wire([[62,clock],[xx-8,clock]])+label(27,clock,'CLK');
+   }else{
+     g+=wire([[xx-14,y+127],[xx-14,clock],[xx,clock]])+circle(xx-14,y+127,3,'dot');
+   }
+   if(clear)g+=wire([[xx+42,y+110],[xx+42,y+151]])+circle(xx+42,y+151,3,'dot');
+ }
+ if(!ripple)g+=wire([[62,y+127],[getX(n-1)-14,y+127]])+label(27,y+127,'CLK');
+ if(clear)g+=wire([[67,y+151],[getX(n-1)+42,y+151]])+label(22,y+151,'CLR̅');
+ return svg(w,clear?225:202,g,c.title+' wiring')+(Object.keys(logic).length?logicPicture(network(logic,family),vals,'Counter gate network').image:'');
+}
+
+const el=id=>document.getElementById(id);
+let current=catalog.find(c=>c.id==='latch'),mode=current.modes[0],state=0,input={},sampled=null;
+function holdOrSet(c,values,present,choice){
+ const [u,v]=c.ins.map(n=>values[n]);
+ if(c.id==='latch'&&choice==='Cross-coupled NAND'){
+   if(!u&&!v)return null;
+   return !u?1:!v?0:present;
+ }
+ if(c.id==='latch'||c.id==='SR'){
+   if(u&&v)return null;
+   return u?1:v?0:present;
+ }
+ if(c.id==='gated')return !values.E?present:u&&v?null:u?1:v?0:present;
+ if(c.id==='dlatch')return v?u:present;
+ if(c.id==='JK')return u?(v?1-present:1):(v?0:present);
+ if(c.id==='T')return u^present;
+ return u;
+}
+function step(c,n,values){
+ if(c.type==='fsm'){
+   const b=values.X;
+   return n===0?b:n===1?(b?1:2):n===2?b:0;
+ }
+ if(c.type!=='counter')return holdOrSet(c,values,n,mode);
+ if(c.seq==='shift')return (n<<1|values.X)&15;
+ if(c.seq==='ring')return (n<<1|bit(n,3))&15;
+ if(c.seq==='johnson')return (n<<1|1-bit(n,3))&15;
+ if(c.seq==='down')return (n+c.mod-1)%c.mod;
+ return n>=c.mod-1?0:n+1;
+}
+function sequence(c){
+ let n=initial(c);const states=[];
+ while(!states.includes(n)){states.push(n);n=step(c,n,{X:0});}
+ return states;
+}
+const initial=c=>c.seq==='ring'?1:0;
+function gateFamily(choice){
+ return choice.includes('NAND')?'NAND':choice.includes('NOR')?'NOR':'Standard';
+}
+function getPicture(c){
+ if(c.type==='combo')return logicPicture(network(c.outputs,gateFamily(mode)),input,c.title).image;
+ if(c.type==='latch'){
+   const kind=gateFamily(mode);
+   if(c.id==='latch'){
+     const active=holdOrSet(c,input,state,mode);
+     return srDrawing(kind,kind==='NOR'?input.R:input[c.ins[0]],kind==='NOR'?input.S:input[c.ins[1]],active);
+   }
+   const [set,reset]=c.id==='gated'?['S','R']:['D',not('D')];
+   const logic=kind==='NOR'?{S:and('E',set),R:and('E',reset)}:{'S̅':nand('E',set),'R̅':nand('E',reset)};
+   const p=logicPicture(network(logic,kind),input,'D latch input gates');
+   return p.image+srDrawing(kind,kind==='NOR'?p.values[1]:p.values[0],kind==='NOR'?p.values[0]:p.values[1],step(c,state,input));
+ }
+ if(c.type==='ff'){
+   if(mode==='Flip-flop symbol')return ffDrawing(c.id,input,state);
+   if(mode==='Master–slave D latches')return masterSlave();
+   if(mode==='Using JK'){
+     if(c.id==='T')return ffDrawing('JK',{J:input.T,K:input.T},state);
+     return logicPicture(network({J:d,K:not(d)},'Standard'),input,'D to JK input gates').image+ffDrawing('JK',{J:input.D,K:1-input.D},state);
+   }
+   const p=logicPicture(network({D:c.logic},gateFamily(mode)),{...input,Q:state},'Flip-flop input logic');
+   return p.image+ffDrawing('D',{D:p.values[0]},state);
+ }
+ if(c.type==='counter')return registerPicture(c,mode,state);
+ const gates={D1:and(and(not('Q1'),'Q0'),not('X')),D0:and('X',or(not('Q1'),not('Q0'))),Z:and(and('Q1',not('Q0')),'X')};
+ return logicPicture(network(gates,gateFamily(mode)),{...input,Q1:bit(state,1),Q0:bit(state,0)},'101 detector gate network').image+
+   svg(490,175,ff(105,31,'D')+ff(328,31,'D')+
+     wire([[64,55],[105,55]])+wire([[285,55],[328,55]])+label(36,55,'D0')+label(257,55,'D1')+
+     wire([[187,55],[219,55]])+wire([[410,55],[442,55]])+label(225,55,'Q0')+label(448,55,'Q1')+
+     wire([[50,151],[310,151],[310,114],[328,114]])+wire([[88,151],[88,114],[105,114]])+circle(88,151,3,'dot')+label(16,151,'CLK'),'Detector state register');
+}
+function inputsFor(c){return c.id==='latch'&&mode==='Cross-coupled NAND'?['S̅','R̅']:c.ins;}
+function rowInputs(ins,i){return Object.fromEntries(ins.map((n,b)=>[n,bit(i,ins.length-1-b)]));}
+function ground(){
+ input=Object.fromEntries(current.ins.map(n=>[n,current.id==='latch'&&mode==='Cross-coupled NAND'?1:0]));
+ state=initial(current);sampled=null;
+}
+function selectCircuit(c){
+ current=c;mode=c.modes[0];ground();
+ el('title').textContent=c.title;
+ el('implementation').replaceChildren(...c.modes.map(m=>new Option(m,m)));
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',String(b.dataset.id===c.id)));
+ update();
+}
+function btn(name,action,pressed){
+ const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=action;
+ if(pressed!==undefined)b.setAttribute('aria-pressed',String(pressed));
+ return b;
+}
+const gateNets={
+ latch:'The upper gate drives Q. The lower gate drives Q̅. Each output feeds the other gate. The crossed wires have no junction.',
+ dlatch:'E = 1 makes the latch transparent. E = 0 holds its current value.',
+ fsm:'State 00 waits for 1, 01 has seen 1, and 10 has seen 10. The output is high in state 10 when X = 1.'
+};
+function toggle(key){
+ input[key]^=1;
+ if(current.type==='latch'){
+   const next=step(current,state,input);
+   if(next!==null)state=next;
+ }
+ sampled=null;update();el('inputs').querySelector('[data-key="'+key+'"]')?.focus();
+}
+function update(){
+ const c=current,isCombo=c.type==='combo',isLatch=c.type==='latch';
+ const ns=isCombo?null:step(c,state,input);
+ el('equation').textContent=c.id==='latch'&&mode==='Cross-coupled NAND'
+  ?'Q⁺ = S̅′ + R̅Q   (S̅R̅ ≠ 00)'
+  :c.eq;
+ if(c.type==='counter'&&c.group==='Counters'&&c.mod!==2**c.w){
+   el('equation').textContent=mode.startsWith('Ripple')
+    ?'Decode '+binary(c.mod,c.w)+' and assert active-low clear.'
+    :'Count up. At '+binary(c.mod-1,c.w)+', set the next count to zero.';
+ }
+ el('diagram').innerHTML=getPicture(c);
+ const buttons=c.ins.map((key,i)=>{
+   const button=btn(inputsFor(c)[i]+' = '+input[key],()=>toggle(key),input[key]===1);
+   button.dataset.key=key;return button;
+ });
+ if(!isCombo&&!isLatch)buttons.push(btn(mode.startsWith('Ripple')?'Clock ↓':'Clock ↑',()=>{
+   sampled=state;
+   if(ns!==null)state=ns;
+   update();el('inputs').children[c.ins.length]?.focus();
+ }));
+ if(!isCombo)buttons.push(btn('Reset',()=>{ground();update();el('inputs').lastElementChild.focus();}));
+ el('inputs').replaceChildren(...buttons);
+ if(isCombo){
+   const values=netValues(network(c.outputs,'Standard'),input);
+   el('status').textContent=Object.keys(c.outputs).map((n,i)=>n+' = '+values[i]).join('  ·  ');
+ }else if(isLatch){
+   const invalid=ns===null;
+   el('status').textContent=invalid?'Forbidden input combination. Release inputs one at a time.':'Stored Q = '+state;
+ }else{
+   const format=n=>c.w?binary(n,c.w):c.type==='fsm'?binary(n,2):n;
+   const z=c.type==='fsm'?'  ·  Z = '+Number(state===2&&input.X===1):'';
+   el('status').textContent='Current '+format(state)+'  ·  Next '+(ns===null?'forbidden':format(ns))+z+
+     (sampled===null?'':'  ·  Last step '+format(sampled)+' → '+format(state));
+ }
+ let note=gateNets[c.id]??'';
+ if(c.id==='latch')note+=' '+(mode.includes('NAND')?'Inputs are active low. 11 holds, 00 is forbidden.':'Inputs are active high. 00 holds, 11 is forbidden.');
+ if(c.type==='counter'){
+   note=mode.startsWith('Ripple')
+    ?'Falling-edge stages. The previous stage drives the next clock. The table shows settled states after ripple propagation.'
+    :'All stages share a clock. Matching net labels connect gate outputs to flip-flop input pins.';
+ }
+ if(c.type==='ff'&&mode==='Using JK'&&c.id==='T')note='Tie J and K to T.';
+ if(c.type==='ff'&&mode.startsWith('Using D'))note='Q from the D flip-flop feeds the Q net in the gate drawing. Both diagrams share the D net.';
+ el('note').textContent=note;
+ renderTable();
+}
+function renderTable(){
+ const c=current,rows=[], inputHeaders=inputsFor(c);
+ const push=(cells,n,values)=>rows.push({cells,n,values});
+ let heads=[];
+ if(c.type==='combo'){
+   heads=[...inputHeaders,...Object.keys(c.outputs)];
+   for(let i=0;i<2**c.ins.length;i++){
+     const v=rowInputs(c.ins,i);
+     push([...Object.values(v),...netValues(network(c.outputs,'Standard'),v)],0,v);
+   }
+ }else if(c.type==='counter'){
+   heads=[...inputHeaders,'Present Q','Next Q'];
+   const states=c.seq==='shift'?Array.from({length:16},(_,i)=>i):sequence(c);
+   for(const n of states)for(let i=0;i<2**c.ins.length;i++){
+     const v=rowInputs(c.ins,i);push([...Object.values(v),binary(n,c.w),binary(step(c,n,v),c.w)],n,v);
+   }
+ }else if(c.type==='fsm'){
+   heads=['X','Present state','Next state','Z'];
+   for(let n=0;n<4;n++)for(let i=0;i<2;i++)push([i,binary(n,2),binary(step(c,n,{X:i}),2),Number(n===2&&i===1)],n,{X:i});
+ }else{
+   heads=[...inputHeaders,'Q','Q⁺'];
+   for(let i=0;i<2**c.ins.length;i++)for(let n=0;n<2;n++){
+     const v=rowInputs(c.ins,i),next=step(c,n,v);
+     push([...Object.values(v),n,next??'Forbidden'],n,v);
+   }
+ }
+ el('tabletitle').textContent=c.type==='combo'?'Truth table':c.type==='counter'||c.type==='fsm'?'State transition table':'Characteristic table';
+ const table=el('table');
+ table.innerHTML='<thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody></tbody>';
+ for(const [index,row] of rows.entries()){
+   const tr=table.tBodies[0].insertRow();
+   row.cells.forEach(v=>tr.insertCell().textContent=v);
+   tr.tabIndex=0;tr.title='Load this row into the simulation';
+   tr.className=row.n===state&&c.ins.every(key=>row.values[key]===input[key])?'active':'';
+   const pick=()=>{
+     input={...row.values};state=row.n;sampled=null;
+     if(c.type==='latch')state=step(c,state,input)??state;
+     update();el('table').tBodies[0].rows[index].focus();
+   };
+   tr.onclick=pick;
+   tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick();}};
+ }
+}
+function download(){
+ const panels=[...el('diagram').querySelectorAll('svg')];
+ const sizes=panels.map(p=>p.getAttribute('viewBox').split(' ').map(Number));
+ const width=Math.max(...sizes.map(v=>v[2])),height=sizes.reduce((a,v)=>a+v[3],0);
+ let y=0;
+ const groups=panels.map((p,i)=>{const group='<g transform="translate('+((width-sizes[i][2])/2)+' '+y+')">'+p.innerHTML+'</g>';y+=sizes[i][3];return group;}).join('');
+ const css=document.querySelector('style').textContent;
+ const source='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'"><style>'+css.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</style><rect width="100%" height="100%" fill="#15191e"/>'+groups+'</svg>';
+ const url=URL.createObjectURL(new Blob([source],{type:'image/svg+xml'}));
+ const a=document.createElement('a');a.href=url;a.download=current.id+'-'+mode.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.svg';a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+for(const group of new Set(catalog.map(c=>c.group))){
+ const section=document.createElement('section'), heading=document.createElement('h2');
+ heading.textContent=group;section.append(heading);
+ for(const c of catalog.filter(c=>c.group===group)){
+   const button=btn(c.title,()=>selectCircuit(c));button.dataset.id=c.id;section.append(button);
+ }
+ el('nav').append(section);
+}
+el('implementation').onchange=e=>{mode=e.target.value;ground();update();};
+el('download').onclick=download;
+selectCircuit(current);
+</script>
